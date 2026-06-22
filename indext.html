@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Family Wallet</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+<body class="bg-gray-100 min-h-screen">
+
+    <div id="loginScreen" class="flex items-center justify-center min-h-screen p-4">
+        <div class="bg-white p-8 rounded-2xl shadow-lg w-full max-w-sm text-center">
+            <h1 class="text-3xl font-bold mb-6">💶 Family Wallet</h1>
+            <div id="profileButtons" class="space-y-4"></div>
+            <div id="pinBox" class="hidden mt-6">
+                <input type="password" id="pinInput" placeholder="PIN 4 หลัก" maxlength="4" class="w-full text-center text-3xl p-3 border-2 rounded-xl mb-4">
+                <button onclick="verifyPin()" class="w-full bg-gray-800 text-white font-bold py-3 rounded-xl">เข้าสู่ระบบ</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="dashboardScreen" class="hidden max-w-md mx-auto bg-white min-h-screen pb-24">
+        <div class="bg-gray-800 p-6 text-white rounded-b-3xl">
+            <h2 id="welcomeName" class="text-2xl font-bold">...</h2>
+            <div class="text-4xl font-bold text-green-400 mt-4">€<span id="userBalance">0.00</span></div>
+        </div>
+        <div class="flex gap-4 p-6">
+            <button onclick="openModal('income')" class="flex-1 bg-green-100 text-green-800 font-bold py-4 rounded-xl">รับ</button>
+            <button onclick="openModal('expense')" class="flex-1 bg-red-100 text-red-800 font-bold py-4 rounded-xl">จ่าย</button>
+        </div>
+        <div id="transactionList" class="px-6 space-y-3"></div>
+    </div>
+
+    <div id="modal" class="hidden fixed inset-0 bg-black/50 flex items-end justify-center p-4">
+        <div class="bg-white w-full max-w-md p-6 rounded-t-3xl">
+            <input type="hidden" id="txType">
+            <input type="number" id="txAmount" placeholder="จำนวนเงิน" class="w-full text-2xl p-3 border rounded-xl mb-4">
+            <select id="txTag" class="w-full p-3 border rounded-xl mb-4"></select>
+            <input type="text" id="txNote" placeholder="บันทึก" class="w-full p-3 border rounded-xl mb-4">
+            <button onclick="saveTransaction()" class="w-full bg-blue-600 text-white font-bold py-4 rounded-xl">บันทึก</button>
+        </div>
+    </div>
+
+    <script>
+        const SUPABASE_URL = 'https://rkgahhksvqrtqqgomwbc.supabase.co';
+        const SUPABASE_ANON_KEY = 'sb_publishable_VtHuDGaseGoMYE-hXDUg1A_jyGCVpM2';
+        const supabase = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+        
+        let currentUser = { id: null, name: '' };
+
+        window.onload = async () => {
+            const { data } = await supabase.from('users').select('id, name');
+            const container = document.getElementById('profileButtons');
+            data.forEach(u => {
+                container.innerHTML += `<button onclick="selectProfile('${u.id}', '${u.name}')" class="w-full bg-gray-100 py-4 rounded-xl font-bold">${u.name}</button>`;
+            });
+        };
+
+        function selectProfile(id, name) {
+            currentUser = { id, name };
+            document.getElementById('pinBox').classList.remove('hidden');
+        }
+
+        async function verifyPin() {
+            const pin = document.getElementById('pinInput').value;
+            const { data } = await supabase.from('users').select('*').eq('id', currentUser.id).eq('pin', pin).single();
+            if (data) {
+                document.getElementById('loginScreen').classList.add('hidden');
+                document.getElementById('dashboardScreen').classList.remove('hidden');
+                document.getElementById('welcomeName').innerText = currentUser.name;
+                refreshData();
+            } else alert('PIN ผิด');
+        }
+
+        async function refreshData() {
+            const { data: user } = await supabase.from('users').select('total_balance').eq('id', currentUser.id).single();
+            document.getElementById('userBalance').innerText = user.total_balance;
+            
+            const { data: txs } = await supabase.from('transactions').select('*, tags(name)').eq('user_id', currentUser.id).order('created_at', { ascending: false });
+            const list = document.getElementById('transactionList');
+            list.innerHTML = txs.map(t => `
+                <div class="p-4 border rounded-xl flex justify-between">
+                    <div><b>${t.tags?.name || '-'}</b><br>${t.note || ''}</div>
+                    <div class="font-bold ${t.type === 'income' ? 'text-green-600' : 'text-red-600'}">${t.type === 'income' ? '+' : '-'}€${t.amount}</div>
+                </div>
+            `).join('');
+        }
+
+        async function openModal(type) {
+            document.getElementById('modal').classList.remove('hidden');
+            document.getElementById('txType').value = type;
+            const { data } = await supabase.from('tags').select('*').eq('user_id', currentUser.id).eq('type', type);
+            const select = document.getElementById('txTag');
+            select.innerHTML = data.map(t => `<option value="${t.id}">${t.name}</option>`).join('');
+        }
+
+        async function saveTransaction() {
+            const amount = parseFloat(document.getElementById('txAmount').value);
+            const type = document.getElementById('txType').value;
+            
+            await supabase.from('transactions').insert({ user_id: currentUser.id, amount, type, tag_id: document.getElementById('txTag').value, note: document.getElementById('txNote').value });
+            
+            const { data: user } = await supabase.from('users').select('total_balance').eq('id', currentUser.id).single();
+            let newBal = parseFloat(user.total_balance) + (type === 'income' ? amount : -amount);
+            await supabase.from('users').update({ total_balance: newBal }).eq('id', currentUser.id);
+            
+            document.getElementById('modal').classList.add('hidden');
+            refreshData();
+        }
+    </script>
+</body>
+</html>
